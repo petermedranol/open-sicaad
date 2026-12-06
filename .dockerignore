@@ -1,0 +1,9 @@
+.git
+**/.env
+**/.env.*
+!**/.env.example
+**/vendor
+**/node_modules
+**/storage/**/*.log
+**/database/*.sqlite
+**/target

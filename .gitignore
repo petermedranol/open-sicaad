@@ -1,0 +1,12 @@
+.env
+vendor/
+node_modules/
+target/
+storage/logs/
+*.log
+.idea/
+.vscode/
+.phpunit.result.cache
+
+# Capturas generadas por Playwright
+/apps/web/e2e/screenshots/

@@ -1,0 +1,27 @@
+# Proxy único del laboratorio. En el VPS, cambiar ":80" por el dominio para obtener TLS automático.
+:80 {
+	encode gzip
+
+	# El token de reset viaja en la URL del front: que no salga en Referer (spec 01 #20).
+	header Referrer-Policy "no-referrer"
+
+	# /core/* -> servicio Rust, quitando el prefijo
+	handle_path /core/* {
+		reverse_proxy core:8080
+	}
+
+	# /api/* y la cookie CSRF (/sanctum/csrf-cookie) -> API (Laravel Rust)
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+	handle /sanctum/* {
+		reverse_proxy api:8000
+	}
+
+	# Lo demás lo sirve el frontend Angular (estáticos del servicio web) con fallback a index.html.
+	handle {
+		root * /srv/web/web/browser
+		try_files {path} /index.html
+		file_server
+	}
+}

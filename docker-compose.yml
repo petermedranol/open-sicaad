@@ -1,0 +1,334 @@
+name: open-sicaad
+
+# Laboratorio local Open SICAAD. Los valores sensibles vienen de .env (ver .env.example).
+x-api: &api
+  build:
+    context: .
+    dockerfile: infra/api/Dockerfile
+    target: dev
+    args:
+      APP_UID: ${APP_UID:-1000}
+      APP_GID: ${APP_GID:-1000}
+  image: open-sicaad/api:dev
+  working_dir: /app
+  volumes:
+    - ./apps/api:/app
+    - api_target:/app/target
+    - api_cargo_registry:/usr/local/cargo/registry
+    - api_cargo_git:/usr/local/cargo/git
+  environment: &api-env
+    APP_NAME: ${APP_NAME}
+    APP_ENV: ${APP_ENV}
+    APP_DEBUG: ${APP_DEBUG}
+    APP_URL: ${APP_URL}
+    APP_KEY: ${APP_KEY}
+    FRONTEND_URL: ${FRONTEND_URL:-${APP_URL}}
+    LOG_CHANNEL: stderr
+    # El dir de compilación por defecto vive fuera de los volúmenes; se mueve al volumen de target.
+    CARGO_BUILD_BUILD_DIR: /app/target/build
+    SERVER_HOST: 0.0.0.0
+    SERVER_PORT: 8000
+    DB_CONNECTION: postgres
+    DATABASE_URL: postgres://${APP_DB_USER}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    # Las pruebas del framework crean copias de la BD (CREATE DATABASE); el rol de la app no puede.
+    TEST_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${APP_DB_TEST}
+    REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379
+    CACHE_STORE: redis
+    SESSION_DRIVER: database
+    SESSION_LIFETIME: ${SESSION_LIFETIME:-120}
+    SESSION_COOKIE: ${SESSION_COOKIE:-open-sicaad-session}
+    SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-false}
+    SESSION_SAME_SITE: lax
+    SESSION_ENCRYPT: "true"
+    QUEUE_CONNECTION: redis
+    BCRYPT_ROUNDS: 12
+    MAIL_MAILER: mailpit
+    MAILPIT_URL: http://mailpit:8025
+    MAIL_FROM_ADDRESS: no-reply@open-sicaad.test
+    MAIL_FROM_NAME: ${APP_NAME}
+    # Solo Caddy (IP fija en open-sicaad-net) es proxy de confianza: ningún otro contenedor puede falsificar la IP.
+    TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.89.77.10}
+    BRANDING_INSTITUTION_SLUG: ${BRANDING_INSTITUTION_SLUG:-demo}
+    CAPTCHA_DRIVER: ${CAPTCHA_DRIVER:-none}
+    CAPTCHA_SITE_KEY: ${CAPTCHA_SITE_KEY:-}
+    CAPTCHA_SECRET: ${CAPTCHA_SECRET:-}
+    AUTH_IP_ALLOWLIST: ${AUTH_IP_ALLOWLIST:-}
+    PASSWORD_CHECK_PWNED: ${PASSWORD_CHECK_PWNED:-false}
+    TWO_FACTOR_REQUIRED: ${TWO_FACTOR_REQUIRED:-super_admin:*,administrator:settings.users,administrator:settings.accesses}
+    CORE_URL: http://core:8080
+    RUST_LOG: info
+  depends_on: &api-deps
+    postgres: { condition: service_healthy }
+    valkey: { condition: service_healthy }
+
+services:
+  caddy:
+    container_name: open-sicaad-proxy
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: infra
+    image: caddy:2.11.9-alpine
+    ports:
+      - "127.0.0.1:${CADDY_PORT:-8100}:80"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./apps/web/dist:/srv/web:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api, core]
+    networks:
+      default:
+        ipv4_address: 10.89.77.10
+    mem_limit: 128m
+
+  # Frontend Angular: `ng build --watch` escribe en apps/web/dist, que Caddy sirve en `/`.
+  web:
+    container_name: open-sicaad-web
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: app
+    build:
+      context: .
+      dockerfile: infra/web/Dockerfile
+      target: dev
+    image: open-sicaad/web:dev
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    working_dir: /app
+    environment:
+      HOME: /tmp
+    volumes:
+      - ./apps/web:/app
+    mem_limit: 1g
+
+  api:
+    <<: *api
+    container_name: open-sicaad-api
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: app
+    command: ["cargo", "run"]
+    # Arranca solo con las migraciones aplicadas.
+    depends_on:
+      <<: *api-deps
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/up"]
+      interval: 5s
+      timeout: 3s
+      retries: 240
+      start_period: 30s
+    mem_limit: 2g
+
+  # Tarea de un solo uso: aplica migraciones antes de worker, scheduler y core.
+  migrate:
+    <<: *api
+    container_name: open-sicaad-migrate
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: app
+    command: ["cargo", "run", "--", "migrate", "--force"]
+    depends_on:
+      <<: *api-deps
+    restart: "no"
+    mem_limit: 1g
+
+  worker:
+    <<: *api
+    container_name: open-sicaad-worker
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: app
+    command: ["cargo", "run", "--", "queue:work", "redis", "--sleep=1"]
+    depends_on:
+      <<: *api-deps
+      migrate: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
+    restart: unless-stopped
+    mem_limit: 1g
+
+  scheduler:
+    <<: *api
+    container_name: open-sicaad-scheduler
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: app
+    command: ["cargo", "run", "--", "schedule:work"]
+    depends_on:
+      <<: *api-deps
+      migrate: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
+    restart: unless-stopped
+    mem_limit: 1g
+
+  core:
+    container_name: open-sicaad-core
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: app
+    build:
+      context: .
+      dockerfile: infra/rust/Dockerfile
+      target: dev
+      args:
+        APP_UID: ${APP_UID:-1000}
+        APP_GID: ${APP_GID:-1000}
+    image: open-sicaad/core:dev
+    working_dir: /app
+    volumes:
+      - ./apps/core:/app
+      - core_target:/app/target
+      - cargo_registry:/usr/local/cargo/registry
+      - cargo_git:/usr/local/cargo/git
+    environment:
+      BIND_ADDR: 0.0.0.0:8080
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${APP_DB_USER}
+      DB_PASSWORD: ${APP_DB_PASSWORD}
+      DB_NAME: ${POSTGRES_DB}
+      REDIS_HOST: valkey
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${VALKEY_PASSWORD}
+      REDIS_CHANNEL: open-sicaad.events
+      RUST_LOG: info
+    depends_on:
+      postgres: { condition: service_healthy }
+      valkey: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+    mem_limit: 1g
+
+  postgres:
+    container_name: open-sicaad-postgres
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: data
+    image: postgres:18.7-bookworm
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      APP_DB_USER: ${APP_DB_USER}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      APP_DB_TEST: ${APP_DB_TEST}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      # PostgreSQL 18 espera el volumen en /var/lib/postgresql (datos en subcarpeta por versión)
+      - pg_data:/var/lib/postgresql
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${APP_DB_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+
+  valkey:
+    container_name: open-sicaad-valkey
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: data
+    image: valkey/valkey:8.1.12-alpine
+    command: ["sh", "-c", "exec valkey-server --requirepass \"$$VALKEY_PASSWORD\" --appendonly yes"]
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+    ports:
+      - "127.0.0.1:${VALKEY_PORT:-6380}:6379"
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$$VALKEY_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 128m
+
+  mailpit:
+    container_name: open-sicaad-mailpit
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: infra
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8125}:8025"
+    mem_limit: 128m
+
+  minio:
+    container_name: open-sicaad-minio
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: data
+    # minio/minio ya no se publica en Docker Hub/Quay; se usa la imagen comunitaria pgsty/minio (binario upstream).
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: ["minio", "server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9100}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9101}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+
+  # Tarea de un solo uso: bucket + usuario de servicio para Laravel con política limitada al bucket.
+  minio-init:
+    container_name: open-sicaad-minio-init
+    labels:
+      org.opensicaad.project: open-sicaad
+      org.opensicaad.role: infra
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    entrypoint: ["/bin/sh", "/init.sh"]
+    volumes:
+      - ./infra/minio/init.sh:/init.sh:ro
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: ${MINIO_BUCKET}
+      MINIO_APP_USER: ${MINIO_APP_USER}
+      MINIO_APP_PASSWORD: ${MINIO_APP_PASSWORD}
+    depends_on:
+      minio: { condition: service_healthy }
+    restart: "no"
+
+networks:
+  default:
+    name: open-sicaad-net
+    ipam:
+      config:
+        - subnet: 10.89.77.0/24
+
+volumes:
+  pg_data:
+    name: open-sicaad-pgdata
+  valkey_data:
+    name: open-sicaad-valkey
+  minio_data:
+    name: open-sicaad-minio
+  caddy_data:
+    name: open-sicaad-caddy-data
+  caddy_config:
+    name: open-sicaad-caddy-config
+  core_target:
+    name: open-sicaad-cargo-target
+  cargo_registry:
+    name: open-sicaad-cargo-registry
+  cargo_git:
+    name: open-sicaad-cargo-git
+  api_target:
+    name: open-sicaad-api-target
+  api_cargo_registry:
+    name: open-sicaad-api-cargo-registry
+  api_cargo_git:
+    name: open-sicaad-api-cargo-git

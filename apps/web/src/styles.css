@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+@plugin "daisyui" {
+  themes: false;
+}
+
+@plugin "daisyui/theme" {
+  name: "open-sicaad";
+  default: true;
+  prefersdark: false;
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #f8f9fa;
+  --color-base-300: #f1f3f4;
+  --line: #dadce0;
+  --color-base-content: #202124;
+  --color-primary: #1a73e8;
+  --color-primary-content: #ffffff;
+  --color-secondary: #174ea6;
+  --color-secondary-content: #ffffff;
+  --color-accent: #8ab4f8;
+  --color-accent-content: #202124;
+  --color-neutral: #3c4043;
+  --color-neutral-content: #ffffff;
+  --color-info: #1a73e8;
+  --color-info-content: #ffffff;
+  --color-success: #1e8e3e;
+  --color-success-content: #ffffff;
+  --color-warning: #f9ab00;
+  --color-warning-content: #202124;
+  --color-error: #d93025;
+  --color-error-content: #ffffff;
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  name: "open-sicaad-dark";
+  default: false;
+  prefersdark: false;
+  color-scheme: dark;
+  --color-base-100: #202124;
+  --color-base-200: #292a2d;
+  --color-base-300: #35363a;
+  --line: #46484d;
+  --color-base-content: #e8eaed;
+  --color-primary: #8ab4f8;
+  --color-primary-content: #202124;
+  --color-secondary: #aecbfa;
+  --color-secondary-content: #202124;
+  --color-accent: #8ab4f8;
+  --color-accent-content: #202124;
+  --color-neutral: #3c4043;
+  --color-neutral-content: #e8eaed;
+  --color-info: #8ab4f8;
+  --color-info-content: #202124;
+  --color-success: #81c995;
+  --color-success-content: #202124;
+  --color-warning: #fdd663;
+  --color-warning-content: #202124;
+  --color-error: #f28b82;
+  --color-error-content: #202124;
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@theme inline {
+  --color-line: var(--line);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Borde de superficies: #DADCE0 en claro (spec D13); base-300 queda como relleno suave. */
+.surface-card {
+  background-color: var(--color-base-100);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-box);
+  box-shadow: 0 1px 2px rgb(60 64 67 / 0.12);
+}

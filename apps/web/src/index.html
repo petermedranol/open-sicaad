@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es" data-theme="open-sicaad">
+<head>
+  <meta charset="utf-8">
+  <title>Open SICAAD</title>
+  <base href="/">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#1A73E8">
+  <link rel="icon" href="favicon.ico" sizes="32x32 48x48">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <script>
+    (function () {
+      // 1) Reset de contraseña / aceptar invitación: token/email salen de la barra ANTES de cargar Angular o cualquier recurso externo.
+      try {
+        if ((location.pathname.indexOf('/reset-password') === 0 || location.pathname.indexOf('/accept-invitation') === 0) && location.search) {
+          var q = new URLSearchParams(location.search);
+          window.__resetParams = { token: q.get('token'), email: q.get('email') };
+          history.replaceState(history.state, '', location.pathname);
+        }
+      } catch (e) {}
+      // 2) Tema sin parpadeo: preferencias locales del usuario actual (o invitado).
+      try {
+        var id = localStorage.getItem('open-sicaad:prefs:current') || 'guest';
+        var raw = localStorage.getItem('open-sicaad:prefs:' + id);
+        var t = raw && JSON.parse(raw).values.theme;
+        if (t === 'open-sicaad-dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="bg-base-200 text-base-content">
+  <app-root></app-root>
+</body>
+</html>

@@ -1,0 +1,104 @@
+#cloud-config
+hostname: ${hostname}
+manage_etc_hosts: true
+disable_root: true
+ssh_pwauth: false
+
+users:
+  - name: deploy
+    gecos: Deploy
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ${jsonencode(ssh_public_key)}
+
+package_update: true
+package_upgrade: true
+packages:
+  - ca-certificates
+  - curl
+  - gnupg
+  - ufw
+  - fail2ban
+  - unattended-upgrades
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/00-hardening.conf
+    permissions: "0644"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+  - path: /etc/systemd/system/docker.service.d/10-pgdata.conf
+    permissions: "0644"
+    content: |
+      [Unit]
+      RequiresMountsFor=/mnt/pgdata
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    permissions: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+  - path: /etc/fail2ban/jail.d/sshd.local
+    permissions: "0644"
+    content: |
+      [sshd]
+      enabled = true
+      maxretry = 5
+      bantime = 1h
+
+runcmd:
+  - |
+    set -e
+    # 0) Endurecimiento primero: si algo posterior falla, el servidor ya queda protegido.
+    #    El CIDR de SSH lo controla solo el firewall de Hetzner (Terraform);
+    #    ufw no lo duplica para no desincronizarse. ICMP lo permite ufw por defecto.
+    ufw default deny incoming
+    ufw default allow outgoing
+    ufw allow 80/tcp
+    ufw allow 443/tcp
+    ufw limit 22/tcp
+    ufw --force enable
+    systemctl enable --now fail2ban
+    sshd -t
+    systemctl restart ssh || systemctl restart sshd
+
+    # 1) Volumen de datos (se adjunta tras crear el servidor: esperar el dispositivo).
+    #    Hetzner ya lo formatea (ext4); nunca se formatea aquí.
+    DEV=/dev/disk/by-id/scsi-0HC_Volume_${volume_id}
+    for i in $(seq 1 60); do [ -e "$DEV" ] && break; sleep 5; done
+    [ -e "$DEV" ] || { echo "volumen $DEV no apareció" >&2; exit 1; }
+    blkid -t TYPE=ext4 "$DEV" >/dev/null || { echo "$DEV no es ext4; no se formatea" >&2; exit 1; }
+    mkdir -p /mnt/pgdata
+    grep -q "$DEV" /etc/fstab || echo "$DEV /mnt/pgdata ext4 discard,nofail,defaults 0 0" >> /etc/fstab
+    mount -a
+    mountpoint -q /mnt/pgdata || { echo "/mnt/pgdata no está montado" >&2; exit 1; }
+
+    # 2) Docker no arranca sin el volumen montado
+    systemctl daemon-reload
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+    chmod a+r /etc/apt/keyrings/docker.asc
+    . /etc/os-release
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" > /etc/apt/sources.list.d/docker.list
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    usermod -aG docker deploy
+    systemctl enable --now docker
+
+    # 3) Swap
+    if [ ! -f /swapfile ]; then
+      fallocate -l ${swap_size_gb}G /swapfile
+      chmod 600 /swapfile
+      mkswap /swapfile
+      echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    fi
+    swapon -a
+
+    # 4) Directorio de despliegue
+    install -d -o deploy -g deploy -m 0755 /opt/open-sicaad
+
+    # 5) Listo solo si todo lo anterior pasó
+    mountpoint -q /mnt/pgdata
+    install -o deploy -g deploy -m 0644 /dev/null /opt/open-sicaad/READY

@@ -1,0 +1,11 @@
+# Copiar a envs/lab.tfvars (ignorado por git). Sin tokens aquí: usar HCLOUD_TOKEN
+# y CLOUDFLARE_API_TOKEN como variables de entorno.
+env            = "lab"
+server_type    = "cpx31"
+location       = "fsn1"
+ssh_public_key = "ssh-ed25519 AAAA... usuario@equipo"
+admin_cidrs    = ["203.0.113.7/32"] # tu IP pública; nunca 0.0.0.0/0
+
+# DNS opcional (Cloudflare). Dejar vacío para omitirlo.
+cloudflare_zone_id = ""
+domain             = ""

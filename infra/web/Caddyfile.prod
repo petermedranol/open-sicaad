@@ -1,0 +1,8 @@
+# Solo estáticos del frontend; el proxy del stack completo vive en infra/caddy/Caddyfile.
+:80 {
+	encode gzip
+	header Referrer-Policy "no-referrer"
+	root * /srv/web
+	try_files {path} /index.html
+	file_server
+}
